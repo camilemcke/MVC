@@ -113,3 +113,80 @@ no quité el Middleware y el Load Balancer de antes aunque ya no se usan.
 ### Pruebas
 
 probé con solicitudes HTTP a Products, Inventory y Analytics. También se realizaron seis solicitudes consecutivas a Products, verificando que Nginx manda las peticiones entre `backend-1` y `backend-2`.
+
+
+## Implementación de GRPC y Protobuf
+
+Se implementó gRPC con Protocol Buffers para que se puedieran comunicar el load balancer y los backends
+
+### Arquitectura
+
+Frontend → Nginx Gateway (HTTP) → Load Balancer → gRPC → backend-1 / backend-2 → PostgreSQL
+
+- El Load Balancer consulta Consul para descubrir la salud de los backends
+- Sigue usando Round Robin para distribuir solicitudes
+- Los backends utilizan HTTP en el puerto 8080 y gRPC en el 50051
+- `proto/products.proto` define el servicio `ProductService` y el método `GetProduct`
+- Se utiliza Protobuf para enviar el ID del producto y recibir sus datos
+
+### Pruebas con grpcurl
+
+
+**1. Listar servicios GRPC**
+
+```powershell
+grpcurl -plaintext localhost:50051 list
+```
+Se identificó `ProductService` y los servicios de GRPC
+
+**2. Consultar backend-1**
+
+```powershell
+grpcurl -plaintext -d '{\"id\":3}' localhost:50051 ProductService/GetProduct
+```
+
+producto ID 3, SKU 91008.0, marca Ouidad e instancia `backend-1`
+
+**3. Consultar backend-2**
+
+```powershell
+grpcurl -plaintext -d '{\"id\":3}' localhost:50052 ProductService/GetProduct
+```
+
+Mismo producto con la instancia `backend-2`
+
+### Prueba de balanceo con GRPC
+
+Se realizaron seis solicitudes seguidas a `http://localhost:8083/product?id=3`
+
+Resultados:
+
+| Solicitud | HTTP | Backend |
+|---|---|---|
+| 1 | 200 | backend-1 |
+| 2 | 200 | backend-2 |
+| 3 | 200 | backend-1 |
+| 4 | 200 | backend-2 |
+| 5 | 200 | backend-1 |
+| 6 | 200 | backend-2 |
+
+Los registros del Load Balancer confirman que se mandan con GRPC al puerto 50051
+
+### Prueba de tolerancia a fallos
+
+Se detuvo `backend-2` con:
+
+```powershell
+docker compose stop backend-2
+```
+
+4 solicitudes nuevas y todas responden HTTP 200 desde `backend-1`
+
+Se vuelve a iniciar `backend-2`
+
+```powershell
+docker compose start backend-2
+```
+
+Los registros confirman su registro automático en Consul y el inicio del servidor GRPC
+

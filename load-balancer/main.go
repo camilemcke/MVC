@@ -6,11 +6,15 @@ import (
     "fmt"
     "log"
     "net/http"
-    "net/http/httputil"
-    "net/url"
     "os"
     "sync"
     "time"
+    pb "load-balancer/proto_gen"
+    "context"
+    "strconv"
+
+    "google.golang.org/grpc"
+    "google.golang.org/grpc/credentials/insecure"
 )
 
 type ConsulService struct {
@@ -58,9 +62,9 @@ func (lb *LoadBalancer) getHealthyServers() ([]string, error) {
         }
 
         address := fmt.Sprintf(
-            "http://%s:%d",
+            "%s:%d",
             service.Service.Address,
-            service.Service.Port,
+            50051,
         )
 
         servers = append(servers, address)
@@ -79,10 +83,22 @@ func (lb *LoadBalancer) nextServer(servers []string) string {
     return server
 }
 
+
 func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     if r.URL.Path == "/health" {
         w.WriteHeader(http.StatusOK)
         w.Write([]byte("load balancer alive"))
+        return
+    }
+
+    if r.URL.Path != "/product" {
+        http.NotFound(w, r)
+        return
+    }
+
+    id, err := strconv.Atoi(r.URL.Query().Get("id"))
+    if err != nil {
+        http.Error(w, "invalid id", http.StatusBadRequest)
         return
     }
 
@@ -98,19 +114,48 @@ func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    targetURL := lb.nextServer(servers)
+    target := lb.nextServer(servers)
 
-    target, err := url.Parse(targetURL)
+    ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+    defer cancel()
+
+    conn, err := grpc.DialContext(
+        ctx,
+        target,
+        grpc.WithTransportCredentials(insecure.NewCredentials()),
+        grpc.WithBlock(),
+    )
     if err != nil {
-        http.Error(w, "invalid target", http.StatusInternalServerError)
+        log.Println("gRPC connection error:", err)
+        http.Error(w, "backend unavailable", http.StatusBadGateway)
+        return
+    }
+    defer conn.Close()
+
+    client := pb.NewProductServiceClient(conn)
+
+    product, err := client.GetProduct(ctx, &pb.GetProductRequest{
+        Id: int32(id),
+    })
+    if err != nil {
+        log.Println("gRPC error:", err)
+        http.Error(w, "error getting product", http.StatusBadGateway)
         return
     }
 
-    log.Printf("%s %s -> %s", r.Method, r.URL.Path, targetURL)
+    log.Printf("gRPC request -> %s", target)
 
-    proxy := httputil.NewSingleHostReverseProxy(target)
-    proxy.ServeHTTP(w, r)
+    w.Header().Set("Content-Type", "application/json")
+    w.Header().Set("X-Instance", product.Instance)
+
+    json.NewEncoder(w).Encode(map[string]interface{}{
+        "id":    product.Id,
+        "sku":   product.Sku,
+        "name":  product.Name,
+        "brand": product.Brand,
+    })
 }
+
 
 func main() {
     lb := &LoadBalancer{

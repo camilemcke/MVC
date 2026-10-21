@@ -1,0 +1,21 @@
+
+
+syntax = "proto3";
+
+option go_package = "backend/proto_gen";
+
+service ProductService {
+    rpc GetProduct(GetProductRequest) returns (GetProductResponse);
+}
+
+message GetProductRequest {
+    int32 id = 1;
+}
+
+message GetProductResponse {
+    int32 id = 1;
+    string sku = 2;
+    string name = 3;
+    string brand = 4;
+    string instance = 5;
+}

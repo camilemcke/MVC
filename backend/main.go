@@ -18,6 +18,10 @@ import (
 
     "backend/controllers"
     "backend/models"
+    "net"
+    "google.golang.org/grpc"
+    "google.golang.org/grpc/reflection"
+    pb "backend/proto_gen"
 )
 
 
@@ -159,6 +163,29 @@ func main() {
 	userController := &controllers.UserController{UserModel: userModel}
 	productModel := &models.ProductModel{DB: db}
 	productController := &controllers.ProductController{ProductModel: productModel}
+
+    
+    grpcListener, err := net.Listen("tcp", ":50051")
+    if err != nil {
+        log.Fatal("Error al abrir puerto gRPC:", err)
+    }
+
+    grpcServer := grpc.NewServer()
+
+    pb.RegisterProductServiceServer(grpcServer, &ProductGRPCServer{
+        ProductModel: productModel,
+    })
+
+    reflection.Register(grpcServer)
+
+    go func() {
+        log.Println("Servidor gRPC escuchando en puerto 50051")
+
+        if err := grpcServer.Serve(grpcListener); err != nil {
+            log.Println("Error en servidor gRPC:", err)
+        }
+    }()
+
 
 	
 	http.HandleFunc("/user", userController.GetUserHandler)

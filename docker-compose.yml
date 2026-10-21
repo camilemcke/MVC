@@ -19,6 +19,8 @@ services:
 
   backend-1:
     build: ./backend
+    ports:
+    - "50051:50051"
     restart: unless-stopped
     environment:
       DB_HOST: db
@@ -35,6 +37,8 @@ services:
 
   backend-2:
     build: ./backend
+    ports:
+    - "50052:50051"
     restart: unless-stopped
     environment:
       DB_HOST: db
