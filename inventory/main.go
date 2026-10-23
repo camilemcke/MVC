@@ -1,16 +1,24 @@
 package main
 
-import (
-	"database/sql"
-	"encoding/json"
-	"fmt"
-	"log"
-	"net/http"
-	"os"
-	"strconv"
 
-	_ "github.com/lib/pq"
+import (
+    "database/sql"
+    "encoding/json"
+    "fmt"
+    "log"
+    "net/http"
+    "os"
+    "strconv"
+    "time"
+
+    "inventory/events"
+    "inventory/kafkax"
+
+    "github.com/google/uuid"
+    "github.com/segmentio/kafka-go"
+    _ "github.com/lib/pq"
 )
+
 
 type Inventory struct {
 	ProductID int `json:"product_id"`
@@ -50,6 +58,18 @@ func main() {
 	if err := db.Ping(); err != nil {
 		log.Fatal(err)
 	}
+	
+	broker := os.Getenv("KAFKA_BROKER")
+	if broker == "" {
+		broker = "kafka:29092"
+	}
+
+	producer := kafkax.NewWriter(
+		[]string{broker},
+		events.TopicInventoryConsulted,
+	)
+	defer producer.Close()
+
 	http.HandleFunc("/inventory/all", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.Query(`
 			SELECT
@@ -123,6 +143,31 @@ func main() {
 			http.Error(w, "inventory not found", http.StatusNotFound)
 			return
 		}
+		
+	event := events.InventoryConsulted{
+		EventID:     uuid.NewString(),
+		ProductID:   inventory.ProductID,
+		Stock:       inventory.Stock,
+		ConsultedAt: time.Now().UTC(),
+	}
+
+	payload, err := json.Marshal(event)
+	if err != nil {
+		http.Error(w, "error creating event", http.StatusInternalServerError)
+		return
+	}
+
+	err = producer.WriteMessages(r.Context(), kafka.Message{
+		Key:   []byte(strconv.Itoa(inventory.ProductID)),
+		Value: payload,
+	})
+
+	if err != nil {
+		log.Println("Error publishing Kafka event:", err)
+		http.Error(w, "error publishing event", http.StatusServiceUnavailable)
+		return
+	}
+
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(inventory)

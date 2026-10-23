@@ -22,6 +22,8 @@ import (
     "google.golang.org/grpc"
     "google.golang.org/grpc/reflection"
     pb "backend/proto_gen"
+    "backend/events"
+    "backend/kafkax"
 )
 
 
@@ -164,6 +166,17 @@ func main() {
 	productModel := &models.ProductModel{DB: db}
 	productController := &controllers.ProductController{ProductModel: productModel}
 
+    broker := os.Getenv("KAFKA_BROKER")
+    if broker == "" {
+        broker = "kafka:29092"
+    }
+
+    producer := kafkax.NewWriter(
+        []string{broker},
+        events.TopicProductConsulted,
+    )
+    defer producer.Close()
+
     
     grpcListener, err := net.Listen("tcp", ":50051")
     if err != nil {
@@ -174,6 +187,7 @@ func main() {
 
     pb.RegisterProductServiceServer(grpcServer, &ProductGRPCServer{
         ProductModel: productModel,
+        Producer:     producer,
     })
 
     reflection.Register(grpcServer)

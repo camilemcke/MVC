@@ -9,6 +9,10 @@ import (
 	"os"
 
 	_ "github.com/lib/pq"
+	"context"
+
+	"analytics/kafkax"
+	"github.com/segmentio/kafka-go"
 )
 
 type Analytics struct {
@@ -46,6 +50,54 @@ func main() {
 	if err := db.Ping(); err != nil {
 		log.Fatal(err)
 	}
+	
+	broker := os.Getenv("KAFKA_BROKER")
+	if broker == "" {
+		broker = "kafka:29092"
+	}
+
+	go func() {
+		err := kafkax.Consume(
+			context.Background(),
+			[]string{broker},
+			"products.consulted",
+			"analytics-service",
+			func(ctx context.Context, msg kafka.Message) error {
+				log.Printf(
+					"Analytics recibió evento Kafka: %s",
+					string(msg.Value),
+				)
+				return nil
+			},
+		)
+
+		if err != nil {
+			log.Println("Error en consumidor Kafka:", err)
+		}
+	}()
+
+	
+	go func() {
+		err := kafkax.Consume(
+			context.Background(),
+			[]string{broker},
+			"inventory.consulted",
+			"analytics-inventory-service",
+			func(ctx context.Context, msg kafka.Message) error {
+				log.Printf(
+					"Analytics recibió evento de Inventory: %s",
+					string(msg.Value),
+				)
+				return nil
+			},
+		)
+
+		if err != nil {
+			log.Println("Error en consumidor de Inventory:", err)
+		}
+	}()
+
+
 	http.HandleFunc("/analytics/brands", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.Query(`
 			SELECT

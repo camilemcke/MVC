@@ -190,3 +190,109 @@ docker compose start backend-2
 
 Los registros confirman su registro automático en Consul y el inicio del servidor GRPC
 
+
+## Implementación de Apache Kafka
+
+Se implementó Apache Kafka para permitir la comunicación asíncrona entre los microservicios de Beauty Source
+
+
+### Arquitectura
+
+```text
+Backend-1 / Backend-2
+        |
+        | Publican eventos
+        v
+Kafka: products.consulted
+        |
+        v
+     Analytics
+
+Inventory
+        |
+        | Publica eventos
+        v
+Kafka: inventory.consulted
+        |
+        v
+     Analytics
+```
+
+
+
+### Tópicos
+
+| Tópico | Particiones | Replicación | Productor | Consumidor |
+|---|---|---|---|---|
+| products.consulted | 3 | 1 | Products | Analytics |
+| inventory.consulted | 3 | 1 | Inventory | Analytics |
+
+
+### Productores
+
+**Products:** cuando se consulta un producto mediante GRPC, publica un evento que contiene `event_id`, `product_id`, `sku`, `instance` y `consulted_at`
+
+**Inventory:** cuando se consulta el inventario de un producto mediante HTTP, publica un evento con `event_id`, `product_id`, `stock` y `consulted_at`
+
+
+### Consumidores
+
+Analytics utiliza dos consumidores independientes:
+
+- `analytics-service`: consume `products.consulted`
+- `analytics-inventory-service`: consume `inventory.consulted`
+
+
+### Pruebas realizadas
+
+**1. Consultar productos mediante GRPC**
+
+```powershell
+grpcurl -plaintext -d '{\"id\":3}' localhost:50051 ProductService/GetProduct
+```
+
+Resultado: producto 3 desde backend-1 y se publicó un evento en `products.consulted`
+
+**2. Consultar inventario mediante HTTP**
+
+```powershell
+Invoke-RestMethod -Uri "http://localhost:8083/inventory?id=3"
+```
+
+Resultado:
+
+- Product ID: 3
+- Entradas: 153
+- Salidas: 8
+- Stock: 145
+
+Se publicó un evento en `inventory.consulted`
+
+**3. Verificar mensajes en Kafka**
+
+```powershell
+docker exec mvc-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+```
+
+Ambos tópicos
+
+Para leer los eventos:
+
+```powershell
+docker exec mvc-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic products.consulted --from-beginning --timeout-ms 10000
+```
+
+```powershell
+docker exec mvc-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic inventory.consulted --from-beginning --timeout-ms 10000
+```
+
+**4. Verificar los consumidores en Analytics**
+
+```powershell
+docker compose logs --tail=15 analytics
+```
+
+Analytics pudo recuperar mensajes publicados antes de iniciar sus consumidores
+
+
+
