@@ -1,0 +1,66 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: products
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: products
+  template:
+    metadata:
+      labels:
+        app: products
+    spec:
+      containers:
+        - name: products
+          image: beauty-products:mtls
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+            - containerPort: 50051
+          env:
+            - name: DB_HOST
+              value: "db"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              value: "app"
+            - name: DB_PASSWORD
+              value: "app"
+            - name: DB_NAME
+              value: "app"
+            - name: KAFKA_BROKER
+              value: "kafka:29092"
+            - name: GRPC_MTLS_ENABLED
+              value: "true"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          volumeMounts:
+            - name: tls-certs
+              mountPath: /etc/ssl/certs/grpc
+              readOnly: true
+      volumes:
+        - name: tls-certs
+          secret:
+            secretName: grpc-server-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: products
+spec:
+  selector:
+    app: products
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: grpc
+      port: 50051
+      targetPort: 50051

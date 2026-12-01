@@ -17,6 +17,9 @@ import (
     "github.com/google/uuid"
     "github.com/segmentio/kafka-go"
     _ "github.com/lib/pq"
+	"context"
+
+	"go.opentelemetry.io/otel"
 )
 
 
@@ -38,6 +41,15 @@ type InventoryItem struct {
 }
 
 func main() {
+	ctx := context.Background()
+
+	shutdown, err := initTracer(ctx)
+	if err != nil {
+		log.Fatal("Error al iniciar OpenTelemetry: ", err)
+	}
+	defer shutdown(context.Background())
+
+	log.Println("OpenTelemetry configurado para Inventory")
 	dbHost := os.Getenv("DB_HOST")
 	dbUser := os.Getenv("DB_USER")
 	dbPass := os.Getenv("DB_PASSWORD")
@@ -71,6 +83,13 @@ func main() {
 	defer producer.Close()
 
 	http.HandleFunc("/inventory/all", func(w http.ResponseWriter, r *http.Request) {
+		ctx, span := otel.Tracer("beauty-inventory").Start(
+		r.Context(),
+		"GET /inventory/all",
+	)
+	defer span.End()
+
+	r = r.WithContext(ctx)
 		rows, err := db.Query(`
 			SELECT
 				p.id,
@@ -119,6 +138,14 @@ func main() {
 	})
 
 	http.HandleFunc("/inventory", func(w http.ResponseWriter, r *http.Request) {
+		ctx, span := otel.Tracer("beauty-inventory").Start(
+			r.Context(),
+			"GET /inventory",
+		)
+		defer span.End()
+
+		r = r.WithContext(ctx)
+
 		idStr := r.URL.Query().Get("id")
 
 		productID, err := strconv.Atoi(idStr)

@@ -6,3 +6,6 @@ backend/server
 
 # Node (por si el frontend crece)
 node_modules/
+
+# Certificados y claves privadas de mTLS
+certs/

@@ -24,6 +24,9 @@ import (
     pb "backend/proto_gen"
     "backend/events"
     "backend/kafkax"
+    "crypto/tls"
+    "crypto/x509"
+    "google.golang.org/grpc/credentials"
 )
 
 
@@ -137,6 +140,35 @@ func deregisterFromConsul() {
 }
 
 
+func loadServerTLSCredentials() (credentials.TransportCredentials, error) {
+    caCert, err := os.ReadFile("/etc/ssl/certs/grpc/ca.crt")
+    if err != nil {
+        return nil, err
+    }
+
+    certPool := x509.NewCertPool()
+    if !certPool.AppendCertsFromPEM(caCert) {
+        return nil, fmt.Errorf("no se pudo cargar el certificado CA")
+    }
+
+    serverCert, err := tls.LoadX509KeyPair(
+        "/etc/ssl/certs/grpc/tls.crt",
+        "/etc/ssl/certs/grpc/tls.key",
+    )
+    if err != nil {
+        return nil, err
+    }
+
+    config := &tls.Config{
+        Certificates: []tls.Certificate{serverCert},
+        ClientAuth:    tls.RequireAndVerifyClientCert,
+        ClientCAs:     certPool,
+        MinVersion:    tls.VersionTLS13,
+    }
+
+    return credentials.NewTLS(config), nil
+}
+
 
 
 
@@ -183,7 +215,22 @@ func main() {
         log.Fatal("Error al abrir puerto gRPC:", err)
     }
 
-    grpcServer := grpc.NewServer()
+    
+    var grpcServer *grpc.Server
+
+    if os.Getenv("GRPC_MTLS_ENABLED") == "true" {
+        creds, err := loadServerTLSCredentials()
+        if err != nil {
+            log.Fatal("Error al configurar mTLS: ", err)
+        }
+
+        grpcServer = grpc.NewServer(grpc.Creds(creds))
+        log.Println("Servidor gRPC con mTLS habilitado")
+    } else {
+        grpcServer = grpc.NewServer()
+        log.Println("Servidor gRPC sin mTLS (desarrollo)")
+    }
+
 
     pb.RegisterProductServiceServer(grpcServer, &ProductGRPCServer{
         ProductModel: productModel,
