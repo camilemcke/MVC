@@ -11,7 +11,7 @@ data:
         add_header Access-Control-Allow-Origin "*" always;
 
         location /product {
-            proxy_pass http://products:8080;
+            proxy_pass http://load-balancer:8080;
         }
 
         location /inventory {

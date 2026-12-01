@@ -15,6 +15,11 @@ import (
 
     "google.golang.org/grpc"
     "google.golang.org/grpc/credentials/insecure"
+
+    "crypto/tls"
+    "crypto/x509"
+
+    "google.golang.org/grpc/credentials"
 )
 
 type ConsulService struct {
@@ -31,6 +36,12 @@ type LoadBalancer struct {
 }
 
 func (lb *LoadBalancer) getHealthyServers() ([]string, error) {
+
+    
+    if os.Getenv("K8S_PRODUCTS_GRPC_ADDR") != "" {
+        return []string{os.Getenv("K8S_PRODUCTS_GRPC_ADDR")}, nil
+    }
+
     consulAddress := os.Getenv("CONSUL_HTTP_ADDR")
     if consulAddress == "" {
         consulAddress = "http://consul:8500"
@@ -119,12 +130,21 @@ func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
     defer cancel()
 
+    
+    creds, err := grpcTransportCredentials()
+    if err != nil {
+        log.Println("Error configurando credenciales gRPC:", err)
+        http.Error(w, "error de configuración mTLS", http.StatusInternalServerError)
+        return
+    }
+
     conn, err := grpc.DialContext(
         ctx,
         target,
-        grpc.WithTransportCredentials(insecure.NewCredentials()),
+        grpc.WithTransportCredentials(creds),
         grpc.WithBlock(),
     )
+
     if err != nil {
         log.Println("gRPC connection error:", err)
         http.Error(w, "backend unavailable", http.StatusBadGateway)
@@ -155,6 +175,40 @@ func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
         "brand": product.Brand,
     })
 }
+
+
+func grpcTransportCredentials() (credentials.TransportCredentials, error) {
+    // Mantener compatibilidad con Docker Compose.
+    if os.Getenv("GRPC_MTLS_ENABLED") != "true" {
+        return insecure.NewCredentials(), nil
+    }
+
+    caCert, err := os.ReadFile("/etc/ssl/certs/grpc/ca.crt")
+    if err != nil {
+        return nil, err
+    }
+
+    caPool := x509.NewCertPool()
+    if !caPool.AppendCertsFromPEM(caCert) {
+        return nil, fmt.Errorf("no se pudo cargar el certificado CA")
+    }
+
+    clientCert, err := tls.LoadX509KeyPair(
+        "/etc/ssl/certs/grpc/tls.crt",
+        "/etc/ssl/certs/grpc/tls.key",
+    )
+    if err != nil {
+        return nil, err
+    }
+
+    return credentials.NewTLS(&tls.Config{
+        RootCAs:      caPool,
+        Certificates: []tls.Certificate{clientCert},
+        ServerName:   "products",
+        MinVersion:   tls.VersionTLS13,
+    }), nil
+}
+
 
 
 func main() {

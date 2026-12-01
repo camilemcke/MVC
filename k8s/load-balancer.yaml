@@ -1,0 +1,51 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-balancer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: load-balancer
+  template:
+    metadata:
+      labels:
+        app: load-balancer
+    spec:
+      containers:
+        - name: load-balancer
+          image: beauty-load-balancer:mtls
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          env:
+            - name: K8S_PRODUCTS_GRPC_ADDR
+              value: "products:50051"
+            - name: GRPC_MTLS_ENABLED
+              value: "true"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: grpc-client-certs
+              mountPath: /etc/ssl/certs/grpc
+              readOnly: true
+      volumes:
+        - name: grpc-client-certs
+          secret:
+            secretName: grpc-client-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: load-balancer
+spec:
+  selector:
+    app: load-balancer
+  ports:
+    - port: 8080
+      targetPort: 8080
