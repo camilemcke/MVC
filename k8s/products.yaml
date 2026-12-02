@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: products
-          image: beauty-products:mtls
+          image: beauty-products:tracing-v1
           imagePullPolicy: Never
           ports:
             - containerPort: 8080
@@ -35,6 +35,12 @@ spec:
               value: "kafka:29092"
             - name: GRPC_MTLS_ENABLED
               value: "true"
+            - name: K8S_MODE
+              value: "true"
+            - name: INSTANCE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
           readinessProbe:
             httpGet:
               path: /health

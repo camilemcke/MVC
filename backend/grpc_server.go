@@ -3,19 +3,24 @@ package main
 
 import (
     "context"
+    "encoding/json"
     "os"
+    "strconv"
+    "time"
 
+    "backend/events"
     "backend/models"
     pb "backend/proto_gen"
 
-    "google.golang.org/grpc/codes"
-    "google.golang.org/grpc/status"
-    "encoding/json"
-    "time"
-    "strconv"
-    "backend/events"
-    "github.com/segmentio/kafka-go"
     "github.com/google/uuid"
+    "github.com/segmentio/kafka-go"
+
+    "go.opentelemetry.io/otel"
+    "go.opentelemetry.io/otel/propagation"
+
+    "google.golang.org/grpc/codes"
+    "google.golang.org/grpc/metadata"
+    "google.golang.org/grpc/status"
 )
 
 type ProductGRPCServer struct {
@@ -29,12 +34,29 @@ func (s *ProductGRPCServer) GetProduct(
     req *pb.GetProductRequest,
 ) (*pb.GetProductResponse, error) {
 
+    if md, ok := metadata.FromIncomingContext(ctx); ok {
+        traceparents := md.Get("traceparent")
+
+        if len(traceparents) > 0 {
+            carrier := propagation.MapCarrier{
+                "traceparent": traceparents[0],
+            }
+
+            ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
+        }
+    }
+
+    ctx, span := otel.Tracer("beauty-products").Start(
+        ctx,
+        "gRPC ProductService/GetProduct",
+    )
+    defer span.End()
+
     product, err := s.ProductModel.GetByID(int(req.Id))
     if err != nil {
         return nil, status.Error(codes.NotFound, err.Error())
     }
 
-    
     event := events.ProductConsulted{
         EventID:     uuid.NewString(),
         ProductID:   product.ID,
@@ -45,7 +67,10 @@ func (s *ProductGRPCServer) GetProduct(
 
     payload, err := json.Marshal(event)
     if err != nil {
-        return nil, status.Error(codes.Internal, "error creating event")
+        return nil, status.Error(
+            codes.Internal,
+            "error creating event",
+        )
     }
 
     err = s.Producer.WriteMessages(ctx, kafka.Message{
@@ -54,9 +79,11 @@ func (s *ProductGRPCServer) GetProduct(
     })
 
     if err != nil {
-        return nil, status.Error(codes.Unavailable, "error publishing Kafka event")
+        return nil, status.Error(
+            codes.Unavailable,
+            "error publishing Kafka event",
+        )
     }
-
 
     return &pb.GetProductResponse{
         Id:       int32(product.ID),

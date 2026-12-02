@@ -173,6 +173,15 @@ func loadServerTLSCredentials() (credentials.TransportCredentials, error) {
 
 
 func main() {
+
+    shutdownTracer, err := initTracer(context.Background())
+    if err != nil {
+        log.Fatal("Error al iniciar OpenTelemetry:", err)
+    }
+    defer shutdownTracer(context.Background())
+
+    log.Println("OpenTelemetry inicializado en Products")
+
 	dbHost := os.Getenv("DB_HOST")
 	dbUser := os.Getenv("DB_USER")
 	dbPass := os.Getenv("DB_PASSWORD")
@@ -191,7 +200,9 @@ func main() {
 	if err := db.Ping(); err != nil {
 		log.Fatal("Failed to ping database:", err)
 	}
-	registerWithConsul()
+	if os.Getenv("K8S_MODE") != "true" {
+        registerWithConsul()
+    }
 
 	userModel := &models.UserModel{DB: db}
 	userController := &controllers.UserController{UserModel: userModel}
@@ -268,7 +279,9 @@ func main() {
 
 		log.Println("Shutdown signal received")
 
-		deregisterFromConsul()
+		if os.Getenv("K8S_MODE") != "true" {
+        deregisterFromConsul()
+    }
 
 		ctx, cancel := context.WithTimeout(
 			context.Background(),

@@ -1,4 +1,4 @@
-
+﻿
 package main
 
 import (
@@ -20,6 +20,9 @@ import (
     "crypto/x509"
 
     "google.golang.org/grpc/credentials"
+    "go.opentelemetry.io/otel"
+    "go.opentelemetry.io/otel/propagation"
+    "google.golang.org/grpc/metadata"
 )
 
 type ConsulService struct {
@@ -37,7 +40,7 @@ type LoadBalancer struct {
 
 func (lb *LoadBalancer) getHealthyServers() ([]string, error) {
 
-    
+
     if os.Getenv("K8S_PRODUCTS_GRPC_ADDR") != "" {
         return []string{os.Getenv("K8S_PRODUCTS_GRPC_ADDR")}, nil
     }
@@ -127,14 +130,22 @@ func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
     target := lb.nextServer(servers)
 
-    ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+
+    traceCtx, span := otel.Tracer("beauty-load-balancer").Start(
+        r.Context(),
+        "GET /product",
+    )
+    defer span.End()
+
+    ctx, cancel := context.WithTimeout(traceCtx, 5*time.Second)
     defer cancel()
 
-    
+
+
     creds, err := grpcTransportCredentials()
     if err != nil {
         log.Println("Error configurando credenciales gRPC:", err)
-        http.Error(w, "error de configuración mTLS", http.StatusInternalServerError)
+        http.Error(w, "error de configuraciÃ³n mTLS", http.StatusInternalServerError)
         return
     }
 
@@ -153,6 +164,16 @@ func (lb *LoadBalancer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     defer conn.Close()
 
     client := pb.NewProductServiceClient(conn)
+
+    carrier := propagation.MapCarrier{}
+    otel.GetTextMapPropagator().Inject(ctx, carrier)
+
+    ctx = metadata.AppendToOutgoingContext(
+        ctx,
+        "traceparent",
+        carrier.Get("traceparent"),
+    )
+
 
     product, err := client.GetProduct(ctx, &pb.GetProductRequest{
         Id: int32(id),
@@ -212,13 +233,22 @@ func grpcTransportCredentials() (credentials.TransportCredentials, error) {
 
 
 func main() {
+
+    shutdownTracer, err := initTracer(context.Background())
+    if err != nil {
+        log.Fatal("Error al iniciar OpenTelemetry:", err)
+    }
+    defer shutdownTracer(context.Background())
+
+    log.Println("OpenTelemetry inicializado")
+
     lb := &LoadBalancer{
         client: &http.Client{
             Timeout: 3 * time.Second,
         },
     }
 
-    
+
     mux := http.NewServeMux()
 
     mux.Handle("/metrics", metricsHandler())

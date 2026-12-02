@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: load-balancer
-          image: beauty-load-balancer:metrics-v1
+          image: beauty-load-balancer:tracing-v1
           imagePullPolicy: Never
           ports:
             - containerPort: 8080
