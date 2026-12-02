@@ -218,6 +218,16 @@ func main() {
         },
     }
 
+    
+    mux := http.NewServeMux()
+
+    mux.Handle("/metrics", metricsHandler())
+
+    mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        recordProductMetrics(w, r, lb)
+    }))
+
     log.Println("load balancer listening on :8080")
-    log.Fatal(http.ListenAndServe(":8080", lb))
+    log.Fatal(http.ListenAndServe(":8080", mux))
+
 }
